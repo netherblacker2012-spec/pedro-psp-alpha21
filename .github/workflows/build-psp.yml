@@ -1,0 +1,76 @@
+name: Build My Friend Pedro PSP Alpha 1.21
+
+"on":
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Pull PSPDEV
+        run: docker pull pspdev/pspdev:latest
+
+      - name: Build PSP EBOOT
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/source" \
+            -w /source \
+            pspdev/pspdev:latest \
+            sh -c '
+              set -eu
+
+              echo "=== PSPDEV environment ==="
+              command -v psp-gcc
+              psp-gcc --version
+
+              PSPDEV="$(dirname "$(dirname "$(command -v psp-gcc)")")"
+              export PSPDEV
+              export PATH="$PSPDEV/bin:$PATH"
+
+              echo "=== Install PSP Pacman ==="
+              if ! command -v psp-pacman >/dev/null 2>&1; then
+                mkdir -p /tmp/psp-pacman
+                curl -fsSL \
+                  https://pspdev.github.io/psp-pacman/ubuntu_x86_64/pspdev.tar.gz \
+                  -o /tmp/psp-pacman.tar.gz
+
+                tar -xzf /tmp/psp-pacman.tar.gz -C /tmp/psp-pacman
+
+                PACMAN_BIN="$(find /tmp/psp-pacman -type f -name psp-pacman | head -n 1)"
+                test -n "$PACMAN_BIN"
+
+                PACMAN_ROOT="$(dirname "$(dirname "$PACMAN_BIN")")"
+                cp -a "$PACMAN_ROOT/." "$PSPDEV/"
+                chmod +x "$PSPDEV/bin/psp-pacman"
+              fi
+
+              echo "=== Install SDL2 ==="
+              psp-pacman -Sy --noconfirm sdl2 sdl2-image sdl2-mixer
+
+              echo "=== Check dependencies ==="
+              psp-pkg-config --cflags sdl2 SDL2_image SDL2_mixer
+              psp-pkg-config --libs sdl2 SDL2_image SDL2_mixer
+
+              echo "=== Build Alpha 1.21 ==="
+              make dist
+
+              echo "=== Verify output ==="
+              ls -lah dist/
+              test -f dist/EBOOT.PBP
+              test -d dist/assets
+            '
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pedro-PSP-Alpha-1.21
+          path: dist/
+          if-no-files-found: error
